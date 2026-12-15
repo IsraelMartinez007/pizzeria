@@ -3,7 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { api } from '../../api'
 import { sesion } from '../../auth'
 import { dinero, hoyISO, isoDe, fechaDe } from '../../dinero'
-import { generarPdf } from '../../pdf'
+import { generarPdf } from '../../../pdf'
 import DetalleVentas from '../../components/DetalleVentas.vue'
 
 const periodo = ref('dia')            // dia | semana | mes
