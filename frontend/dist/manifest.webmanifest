@@ -1,0 +1,17 @@
+{
+  "name": "Pizzería - Punto de venta",
+  "short_name": "Pizzería D'Rufus",
+  "description": "Punto de venta para pizzería: cuentas abiertas, ticket, reportes y corte de caja.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fbf7f0",
+  "theme_color": "#c8281e",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
