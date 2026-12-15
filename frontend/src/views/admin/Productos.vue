@@ -20,17 +20,20 @@ const form = reactive(vacio())
 const dinero = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
 
 // Productos que se muestran según la categoría elegida
-const visibles = computed(() =>
-  filtro.value === 0 ? productos.value : productos.value.filter((p) => p.categoria_id === filtro.value)
-)
+const visibles = computed(() => {
+  const lista = Array.isArray(productos.value) ? productos.value : []
+  return filtro.value === 0 ? lista : lista.filter((p) => p.categoria_id === filtro.value)
+})
 
 async function cargar() {
   try {
     const datos = await api('productos.php')
-    productos.value = datos.productos
-    categorias.value = datos.categorias
+    productos.value = Array.isArray(datos?.productos) ? datos.productos : []
+    categorias.value = Array.isArray(datos?.categorias) ? datos.categorias : []
     error.value = ''
   } catch (e) {
+    productos.value = []
+    categorias.value = []
     error.value = e.message
   } finally {
     cargando.value = false
@@ -38,7 +41,6 @@ async function cargar() {
 }
 
 function abrir(p = null) {
-  
   Object.assign(form, vacio())
   if (p) {
     form.id = p.id
@@ -49,7 +51,7 @@ function abrir(p = null) {
     form.existencia = p.existencia
   }
   errorForm.value = ''
-  dialogo.value.showModal()
+  dialogo.value?.showModal()
 }
 
 async function guardar() {
@@ -57,7 +59,7 @@ async function guardar() {
   errorForm.value = ''
   try {
     await api('productos.php', { method: form.id ? 'PUT' : 'POST', body: { ...form } })
-    dialogo.value.close()
+    dialogo.value?.close()
     await cargar()
   } catch (e) {
     errorForm.value = e.message
@@ -91,17 +93,19 @@ onMounted(cargar)
   <p v-if="error" class="error" role="alert">{{ error }}</p>
 
   <div class="filtros">
-    <button class="chip" :class="{ activo: filtro === 0 }" @click="filtro = 0">Todos ({{ productos.length }})</button>
+    <button class="chip" :class="{ activo: filtro === 0 }" @click="filtro = 0">
+      Todos ({{ productos?.length ?? 0 }})
+    </button>
     <button
-      v-for="c in categorias" :key="c.id"
+      v-for="c in (categorias || [])" :key="c.id"
       class="chip" :class="{ activo: filtro === c.id }" @click="filtro = c.id"
     >
-      {{ c.nombre }} ({{ productos.filter((p) => p.categoria_id === c.id).length }})
+      {{ c.nombre }} ({{ (productos || []).filter((p) => p.categoria_id === c.id).length }})
     </button>
   </div>
 
   <p v-if="cargando" class="vacio">Cargando productos…</p>
-  <p v-else-if="!visibles.length" class="vacio">
+  <p v-else-if="!(visibles?.length)" class="vacio">
     No hay productos en esta categoría. Agrega el primero con «Nuevo producto».
   </p>
 
@@ -111,19 +115,19 @@ onMounted(cargar)
         <tr><th>Producto</th><th>Categoría</th><th class="num">Precio</th><th class="num">Existencia</th><th></th></tr>
       </thead>
       <tbody>
-        <tr v-for="p in visibles" :key="p.id">
+        <tr v-for="p in (visibles || [])" :key="p.id">
           <td>
             <strong>{{ p.nombre }}</strong>
             <small v-if="p.descripcion">{{ p.descripcion }}</small>
-            <small v-if="p.grupos.length" class="opc">Opciones: {{ p.grupos.map((g) => g.nombre).join(' · ') }}</small>
+            <small v-if="p.grupos?.length" class="opc">Opciones: {{ p.grupos.map((g) => g.nombre).join(' · ') }}</small>
           </td>
           <td>{{ p.categoria }}</td>
-          <td class="num">{{ dinero.format(p.precio) }}</td>
+          <td class="num">{{ dinero.format(p.precio ?? 0) }}</td>
           <td class="num">
-            <span :class="['stock', { poco: p.existencia <= 5 }]">{{ p.existencia }}</span>
+            <span :class="['stock', { poco: (p.existencia ?? 0) <= 5 }]">{{ p.existencia ?? 0 }}</span>
           </td>
           <td class="acciones">
-            <button class="btn secundario chico" @click="opciones.abrir(p)">Opciones</button>
+            <button class="btn secundario chico" @click="opciones?.abrir(p)">Opciones</button>
             <button class="btn secundario chico" @click="abrir(p)">Editar</button>
             <button class="btn secundario chico peligro" @click="eliminar(p)">Eliminar</button>
           </td>
@@ -132,8 +136,7 @@ onMounted(cargar)
     </table>
   </div>
 
-  <OpcionesDialog ref="opciones" :todos="productos" @guardado="cargar" />
-
+  <OpcionesDialog ref="opciones" :todos="productos || []" @guardado="cargar" />
 
   <dialog ref="dialogo">
     <form @submit.prevent="guardar">
@@ -150,7 +153,7 @@ onMounted(cargar)
         <label for="categoria">Categoría</label>
         <select id="categoria" v-model.number="form.categoria_id" required>
           <option value="" disabled>Elige una categoría</option>
-          <option v-for="c in categorias" :key="c.id" :value="c.id">{{ c.nombre }}</option>
+          <option v-for="c in (categorias || [])" :key="c.id" :value="c.id">{{ c.nombre }}</option>
         </select>
       </div>
 
@@ -171,7 +174,7 @@ onMounted(cargar)
       </div>
 
       <div class="botones">
-        <button type="button" class="btn secundario" @click="dialogo.close()">Cancelar</button>
+        <button type="button" class="btn secundario" @click="dialogo?.close()">Cancelar</button>
         <button class="btn" :disabled="guardando">{{ guardando ? 'Guardando…' : 'Guardar producto' }}</button>
       </div>
     </form>

@@ -25,6 +25,7 @@ async function cargar() {
     datos.value = await api(`reportes.php?periodo=${periodo.value}&fecha=${fecha.value}`)
     error.value = ''
   } catch (e) {
+    datos.value = null
     error.value = e.message
   } finally {
     cargando.value = false
@@ -45,16 +46,16 @@ const largo = (iso) => fechaDe(iso).toLocaleDateString('es-MX', { weekday: 'long
 const corto = (iso) => fechaDe(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
 
 const rangoTexto = computed(() => {
-  if (!datos.value) return ''
+  if (!datos.value?.desde || !datos.value?.hasta) return ''
   const { desde, hasta } = datos.value
   if (periodo.value === 'dia') return largo(desde)
   if (periodo.value === 'mes') return fechaDe(desde).toLocaleDateString('es-MX', { month: 'long', year: 'numeric' })
   return `${corto(desde)} al ${corto(hasta)} de ${fechaDe(hasta).getFullYear()}`
 })
 
-
-const maximo = computed(() => Math.max(1, ...(datos.value?.serie || []).map((s) => s.total)))
+const maximo = computed(() => Math.max(1, ...(datos.value?.serie || []).map((s) => Number(s?.total) || 0)))
 function etiquetaBarra(s) {
+  if (!s?.etiqueta) return ''
   if (periodo.value === 'dia') return s.etiqueta
   const d = fechaDe(s.etiqueta)
   return periodo.value === 'semana'
@@ -62,7 +63,13 @@ function etiquetaBarra(s) {
     : String(d.getDate())
 }
 
-const ticketPromedio = computed(() => (datos.value?.resumen.n ? datos.value.resumen.total / datos.value.resumen.n : 0))
+const resumenSeguro = computed(() => ({
+  total: Number(datos.value?.resumen?.total) || 0,
+  n: Number(datos.value?.resumen?.n) || 0,
+  envios: Number(datos.value?.resumen?.envios) || 0,
+}))
+
+const ticketPromedio = computed(() => (resumenSeguro.value.n ? resumenSeguro.value.total / resumenSeguro.value.n : 0))
 
 async function descargar() {
   generando.value = true
@@ -73,7 +80,7 @@ async function descargar() {
       rango: rangoTexto.value,
       datos: datos.value,
       usuario: sesion.usuario?.nombre,
-      archivo: `ventas-${nombres[periodo.value]}-${datos.value.desde}.pdf`,
+      archivo: `ventas-${nombres[periodo.value]}-${datos.value?.desde || hoyISO()}.pdf`,
     })
   } catch (e) {
     error.value = 'No se pudo crear el PDF: ' + e.message
@@ -107,22 +114,22 @@ async function descargar() {
   </div>
 
   <p v-if="error" class="error" role="alert">{{ error }}</p>
-  <p v-if="datos" class="rango">{{ rangoTexto }}</p>
+  <p v-if="rangoTexto" class="rango">{{ rangoTexto }}</p>
 
-  <template v-if="datos">
+  <template v-if="datos && datos.resumen">
     <div class="kpis">
-      <div class="kpi principal"><span>Total vendido</span><strong>{{ dinero(datos.resumen.total) }}</strong></div>
-      <div class="kpi"><span>Ventas</span><strong>{{ datos.resumen.n }}</strong></div>
+      <div class="kpi principal"><span>Total vendido</span><strong>{{ dinero(resumenSeguro.total) }}</strong></div>
+      <div class="kpi"><span>Ventas</span><strong>{{ resumenSeguro.n }}</strong></div>
       <div class="kpi"><span>Ticket promedio</span><strong>{{ dinero(ticketPromedio) }}</strong></div>
-      <div class="kpi"><span>Envíos cobrados</span><strong>{{ dinero(datos.resumen.envios) }}</strong></div>
+      <div class="kpi"><span>Envíos cobrados</span><strong>{{ dinero(resumenSeguro.envios) }}</strong></div>
     </div>
 
     <section class="grafica">
       <h3>{{ periodo === 'dia' ? 'Ventas por hora' : 'Ventas por día' }}</h3>
       <div class="barras" :class="periodo">
-        <div v-for="s in datos.serie" :key="s.etiqueta" class="col" :title="`${etiquetaBarra(s)}: ${dinero(s.total)} (${s.n} ventas)`">
-          <span class="valor">{{ s.total ? dinero(s.total).replace('.00', '') : '' }}</span>
-          <div class="barra" :style="{ height: (s.total / maximo) * 100 + '%' }" :class="{ vacia: !s.total }"></div>
+        <div v-for="s in (datos.serie || [])" :key="s.etiqueta" class="col" :title="`${etiquetaBarra(s)}: ${dinero(Number(s.total) || 0)} (${Number(s.n) || 0} ventas)`">
+          <span class="valor">{{ Number(s.total) ? dinero(Number(s.total)).replace('.00', '') : '' }}</span>
+          <div class="barra" :style="{ height: ((Number(s.total) || 0) / maximo) * 100 + '%' }" :class="{ vacia: !Number(s.total) }"></div>
           <span class="etq">{{ etiquetaBarra(s) }}</span>
         </div>
       </div>

@@ -1,59 +1,86 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { api } from '../api'
-import { sesion } from '../auth'
-import { dinero, hoyISO, fechaDe } from '../dinero'
-import { generarPdf } from '../pdf'
-import DetalleVentas from '../components/DetalleVentas.vue'
+import { api } from '../../api'
+import { sesion } from '../../auth'
+import { dinero, hoyISO, isoDe, fechaDe } from '../../dinero'
+import { generarPdf } from '../../pdf'
+import DetalleVentas from '../../components/DetalleVentas.vue'
 
-// aqui se hace el corte de caja tanto admin y cajero
-const route = useRoute()
-const esCaja = route.path.startsWith('/caja')
-
-const fecha = ref(hoyISO())
+const periodo = ref('dia')            // dia | semana | mes
+const fecha = ref(hoyISO())           // cualquier fecha dentro del periodo
 const datos = ref(null)
-const fondo = ref(0)
 const cargando = ref(true)
 const error = ref('')
 const generando = ref(false)
 
+const periodos = [
+  { valor: 'dia', texto: 'Día' },
+  { valor: 'semana', texto: 'Semana' },
+  { valor: 'mes', texto: 'Mes' },
+]
+
 async function cargar() {
   cargando.value = true
   try {
-    datos.value = await api('corte.php?fecha=' + fecha.value)
+    datos.value = await api(`corte.php?fecha=${fecha.value}&periodo=${periodo.value}`)
     error.value = ''
   } catch (e) {
+    datos.value = null
     error.value = e.message
   } finally {
     cargando.value = false
   }
 }
+watch([periodo, fecha], cargar, { immediate: true })
 
-
-const claveFondo = () => 'fondo_' + fecha.value
-watch(fecha, () => {
-  try { fondo.value = Number(localStorage.getItem(claveFondo())) || 0 } catch { fondo.value = 0 }
-  cargar()
-}, { immediate: true })
-function guardarFondo() {
-  try { localStorage.setItem(claveFondo(), String(Number(fondo.value) || 0)) } catch { /* sin almacenamiento */ }
+// Flechas
+function mover(dir) {
+  const d = fechaDe(fecha.value)
+  if (periodo.value === 'dia') d.setDate(d.getDate() + dir)
+  else if (periodo.value === 'semana') d.setDate(d.getDate() + 7 * dir)
+  else d.setMonth(d.getMonth() + dir)
+  fecha.value = isoDe(d)
 }
 
-const efectivo = computed(() => datos.value?.por_metodo.find((m) => m.clave === 'efectivo')?.total || 0)
-const esperado = computed(() => Math.round(((Number(fondo.value) || 0) + efectivo.value) * 100) / 100)
-const fechaLarga = computed(() => fechaDe(fecha.value).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))
+const largo = (iso) => fechaDe(iso).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+const corto = (iso) => fechaDe(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
+
+const rangoTexto = computed(() => {
+  if (!datos.value?.desde || !datos.value?.hasta) return ''
+  const { desde, hasta } = datos.value
+  if (periodo.value === 'dia') return largo(desde)
+  if (periodo.value === 'mes') return fechaDe(desde).toLocaleDateString('es-MX', { month: 'long', year: 'numeric' })
+  return `${corto(desde)} al ${corto(hasta)} de ${fechaDe(hasta).getFullYear()}`
+})
+
+const maximo = computed(() => Math.max(1, ...(datos.value?.serie || []).map((s) => Number(s?.total) || 0)))
+function etiquetaBarra(s) {
+  if (!s?.etiqueta) return ''
+  if (periodo.value === 'dia') return s.etiqueta
+  const d = fechaDe(s.etiqueta)
+  return periodo.value === 'semana'
+    ? d.toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric' })
+    : String(d.getDate())
+}
+
+const resumenSeguro = computed(() => ({
+  total: Number(datos.value?.resumen?.total) || 0,
+  n: Number(datos.value?.resumen?.n) || 0,
+  envios: Number(datos.value?.resumen?.envios) || 0,
+}))
+
+const ticketPromedio = computed(() => (resumenSeguro.value.n ? resumenSeguro.value.total / resumenSeguro.value.n : 0))
 
 async function descargar() {
   generando.value = true
   try {
+    const nombres = { dia: 'diario', semana: 'semanal', mes: 'mensual' }
     await generarPdf({
-      titulo: 'Corte de caja',
-      rango: fechaLarga.value,
+      titulo: `Corte de caja ${nombres[periodo.value]}`,
+      rango: rangoTexto.value,
       datos: datos.value,
       usuario: sesion.usuario?.nombre,
-      caja: { fondo: Number(fondo.value) || 0, efectivo: efectivo.value, esperado: esperado.value },
-      archivo: `corte-de-caja-${fecha.value}.pdf`,
+      archivo: `corte-${nombres[periodo.value]}-${datos.value?.desde || hoyISO()}.pdf`,
     })
   } catch (e) {
     error.value = 'No se pudo crear el PDF: ' + e.message
@@ -64,73 +91,84 @@ async function descargar() {
 </script>
 
 <template>
-  <section class="corte">
-    <router-link v-if="esCaja" to="/caja" class="volver">← Cuentas</router-link>
+  <header class="encabezado">
+    <div>
+      <h1>Corte de caja</h1>
+      <p class="sub">Solo cuentas ya cobradas.</p>
+    </div>
+    <button class="btn" :disabled="!datos || generando" @click="descargar">
+      {{ generando ? 'Creando PDF…' : 'Descargar PDF' }}
+    </button>
+  </header>
 
-    <header class="encabezado">
-      <div>
-        <h1>Corte de caja</h1>
-        <p class="fecha">{{ fechaLarga }}</p>
-      </div>
-      <button class="btn" :disabled="!datos || generando" @click="descargar">
-        {{ generando ? 'Creando PDF…' : 'Descargar corte en PDF' }}
-      </button>
-    </header>
+  <div class="controles">
+    <div class="segmento" role="group" aria-label="Periodo">
+      <button v-for="p in periodos" :key="p.valor" :class="{ activo: periodo === p.valor }" @click="periodo = p.valor">{{ p.texto }}</button>
+    </div>
+    <div class="navega">
+      <button class="flecha" aria-label="Anterior" @click="mover(-1)">‹</button>
+      <input v-model="fecha" type="date" aria-label="Fecha de referencia" />
+      <button class="flecha" aria-label="Siguiente" @click="mover(1)">›</button>
+      <button class="btn secundario hoy" @click="fecha = hoyISO()">Hoy</button>
+    </div>
+  </div>
 
-    <div class="controles">
-      <label>Fecha <input v-model="fecha" type="date" :max="hoyISO()" /></label>
-      <label>Fondo inicial de caja
-        <input v-model="fondo" type="number" min="0" step="1" inputmode="decimal" @change="guardarFondo" />
-      </label>
+  <p v-if="error" class="error" role="alert">{{ error }}</p>
+  <p v-if="rangoTexto" class="rango">{{ rangoTexto }}</p>
+
+  <template v-if="datos && datos.resumen">
+    <div class="kpis">
+      <div class="kpi principal"><span>Total vendido</span><strong>{{ dinero(resumenSeguro.total) }}</strong></div>
+      <div class="kpi"><span>Ventas</span><strong>{{ resumenSeguro.n }}</strong></div>
+      <div class="kpi"><span>Ticket promedio</span><strong>{{ dinero(ticketPromedio) }}</strong></div>
+      <div class="kpi"><span>Envíos cobrados</span><strong>{{ dinero(resumenSeguro.envios) }}</strong></div>
     </div>
 
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-
-    <template v-if="datos">
-      <p v-if="datos.abiertas" class="alerta">
-        Hay {{ datos.abiertas }} {{ datos.abiertas === 1 ? 'cuenta abierta' : 'cuentas abiertas' }} sin cobrar.
-        <router-link v-if="esCaja" to="/caja">Ver cuentas</router-link>
-        Cóbralas antes de hacer el corte para que entren en el total.
-      </p>
-
-      <div class="kpis">
-        <div class="kpi principal"><span>Total vendido</span><strong>{{ dinero(datos.resumen.total) }}</strong></div>
-        <div class="kpi"><span>Ventas cobradas</span><strong>{{ datos.resumen.n }}</strong></div>
-        <div class="kpi"><span>Canceladas</span><strong>{{ datos.canceladas }}</strong></div>
+    <section class="grafica">
+      <h3>{{ periodo === 'dia' ? 'Ventas por hora' : 'Ventas por día' }}</h3>
+      <div class="barras" :class="periodo">
+        <div v-for="s in (datos.serie || [])" :key="s.etiqueta" class="col" :title="`${etiquetaBarra(s)}: ${dinero(Number(s.total) || 0)} (${Number(s.n) || 0} ventas)`">
+          <span class="valor">{{ Number(s.total) ? dinero(Number(s.total)).replace('.00', '') : '' }}</span>
+          <div class="barra" :style="{ height: ((Number(s.total) || 0) / maximo) * 100 + '%' }" :class="{ vacia: !Number(s.total) }"></div>
+          <span class="etq">{{ etiquetaBarra(s) }}</span>
+        </div>
       </div>
+    </section>
 
-      <div class="efectivo">
-        <h3>Efectivo en caja</h3>
-        <div class="linea"><span>Fondo inicial</span><span>{{ dinero(fondo) }}</span></div>
-        <div class="linea"><span>+ Ventas en efectivo</span><span>{{ dinero(efectivo) }}</span></div>
-        <div class="linea esperado"><span>Debe haber en caja</span><span>{{ dinero(esperado) }}</span></div>
-      </div>
-
-      <DetalleVentas :datos="datos" />
-    </template>
-    <p v-else-if="cargando" class="fecha">Cargando…</p>
-  </section>
+    <DetalleVentas :datos="datos" />
+  </template>
+  <p v-else-if="cargando" class="rango">Cargando…</p>
 </template>
 
 <style scoped>
-.corte { max-width: 1000px; margin: 0 auto; }
-.volver { color: var(--tomate); font-weight: 600; text-decoration: none; display: inline-block; margin-bottom: .6rem; }
 .encabezado { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; }
 h1 { font-size: 2.2rem; font-weight: 800; }
-.fecha { color: var(--gris); text-transform: capitalize; }
-.controles { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
-.controles label { display: grid; gap: .25rem; font-weight: 600; font-size: .92rem; }
-.controles input { min-height: 46px; padding: 0 .8rem; border: 1.5px solid var(--linea); border-radius: 10px; background: #fff; font-weight: 400; }
-.alerta { background: #fff3d6; color: #6b4a00; border-radius: 12px; padding: .8rem 1rem; margin-bottom: 1rem; }
-.alerta a { color: var(--tomate); font-weight: 600; margin: 0 .3rem; }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .8rem; margin-bottom: 1rem; }
+.sub { color: var(--gris); }
+.controles { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1rem; }
+.segmento { display: inline-flex; background: #fff; border: 1.5px solid var(--linea); border-radius: 12px; padding: 3px; }
+.segmento button { min-height: 42px; padding: 0 1.3rem; border: 0; border-radius: 9px; background: none; cursor: pointer; font-weight: 600; }
+.segmento button.activo { background: var(--albahaca); color: #fff; }
+.navega { display: flex; align-items: center; gap: .4rem; }
+.navega input { min-height: 46px; padding: 0 .8rem; border: 1.5px solid var(--linea); border-radius: 10px; background: #fff; }
+.flecha { width: 46px; height: 46px; border-radius: 10px; border: 1.5px solid var(--linea); background: #fff; font-size: 1.4rem; cursor: pointer; }
+.hoy { min-height: 46px; padding: 0 1rem; }
+.rango { font-family: var(--fuente-titulo); font-size: 1.4rem; font-weight: 700; text-transform: capitalize; margin-bottom: 1rem; }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .8rem; margin-bottom: 1.2rem; }
 .kpi { background: #fff; border: 1.5px solid var(--linea); border-radius: var(--radio); padding: 1rem 1.2rem; display: grid; }
 .kpi span { color: var(--gris); font-size: .9rem; }
 .kpi strong { font-family: var(--fuente-titulo); font-size: 1.8rem; font-weight: 800; }
 .kpi.principal { background: var(--albahaca); border-color: var(--albahaca); color: #fff; }
 .kpi.principal span { color: #cfe3d3; }
-.efectivo { background: #fff; border: 1.5px solid var(--linea); border-radius: var(--radio); padding: 1rem 1.2rem; margin-bottom: 1rem; display: grid; gap: .3rem; max-width: 420px; }
-.efectivo h3 { font-size: 1.05rem; margin-bottom: .3rem; }
-.linea { display: flex; justify-content: space-between; }
-.esperado { border-top: 2px solid var(--tinta); margin-top: .3rem; padding-top: .5rem; font-weight: 800; font-size: 1.3rem; font-family: var(--fuente-titulo); }
+
+.grafica { background: #fff; border: 1.5px solid var(--linea); border-radius: var(--radio); padding: 1rem 1.1rem; margin-bottom: 1.2rem; }
+.grafica h3 { font-size: 1.05rem; margin-bottom: .8rem; }
+.barras { display: flex; align-items: flex-end; gap: 4px; height: 220px; overflow-x: auto; padding-top: 1.4rem; }
+.col { flex: 1 1 0; min-width: 28px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.barras.dia .col { min-width: 40px; }
+.barra { width: 100%; max-width: 46px; background: var(--tomate); border-radius: 6px 6px 0 0; min-height: 3px; }
+.barra.vacia { background: var(--linea); }
+.valor { font-size: .7rem; color: var(--gris); white-space: nowrap; min-height: 1em; }
+.etq { font-size: .72rem; color: var(--gris); white-space: nowrap; }
+@media (max-width: 700px) { .barras.mes .valor { display: none; } }
 </style>
