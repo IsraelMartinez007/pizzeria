@@ -1,7 +1,5 @@
-# Vue Router: cualquier dirección que no sea un archivo real devuelve index.html
 <IfModule mod_rewrite.c>
   RewriteEngine On
-  RewriteBase /pizzeria/
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^ index.html [L]
